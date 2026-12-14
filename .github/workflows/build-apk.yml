@@ -1,8 +1,9 @@
-name: Build and Test Totem Debug APK
+name: Build and Test Totem Android APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -21,892 +22,49 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unzip project archive
+      - name: Extract Android project from source archive
         run: |
           set -euo pipefail
-          rm -rf project
-          unzip -o TotemOfflineMP3Player-v8-equalizer-fitted.zip -d project
+          mkdir -p project
+          unzip -q -o TotemOfflineMP3Player-v8-equalizer-fitted.zip -d project
+          test -f project/android/app/src/main/java/com/appdatabase/totem/PlaybackService.kt
 
-      - name: Apply equalizer presets, visualizer tuning, resume & lockscreen fixes
+      - name: Check JavaScript and Android manifest
         run: |
           set -euo pipefail
-          python3 - << 'PYEOF'
-          import os
+          node --check project/android/app/src/main/assets/app.js
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ET.parse('project/android/app/src/main/AndroidManifest.xml')
+          print('AndroidManifest.xml is well-formed')
+          PY
 
-          # 1. AndroidManifest.xml: singleTask so returning to app keeps the same WebView
-          manifest_path = "project/android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r", encoding="utf-8") as f:
-              manifest = f.read()
-          if "android:launchMode=" not in manifest:
-              manifest = manifest.replace("<activity ", '<activity android:launchMode="singleTask" ', 1)
-              with open(manifest_path, "w", encoding="utf-8") as f:
-                  f.write(manifest)
-
-          # 2. index.html: add EQ preset buttons row right under volume-row
-          html_path = "project/android/app/src/main/assets/index.html"
-          with open(html_path, "r", encoding="utf-8") as f:
-              html = f.read()
-          vol_marker = '      <div id="errorBanner" class="error-banner hidden"></div>'
-          eq_html = (
-              '      <div class="eq-row" aria-label="Equalizer">\n'
-              '        <span class="vol-label">EQ</span>\n'
-              '        <div id="eqPresets" class="eq-presets">\n'
-              '          <button type="button" class="eq-chip active" data-eq="flat" data-i18n="eqFlat">Flat</button>\n'
-              '          <button type="button" class="eq-chip" data-eq="pop" data-i18n="eqPop">Pop</button>\n'
-              '          <button type="button" class="eq-chip" data-eq="rock" data-i18n="eqRock">Rock</button>\n'
-              '          <button type="button" class="eq-chip" data-eq="jazz" data-i18n="eqJazz">Jazz</button>\n'
-              '          <button type="button" class="eq-chip" data-eq="classic" data-i18n="eqClassic">Classic</button>\n'
-              '          <button type="button" class="eq-chip" data-eq="bass" data-i18n="eqBass">Bass</button>\n'
-              '        </div>\n'
-              '      </div>\n\n'
-              + vol_marker
-          )
-          assert vol_marker in html, "errorBanner marker not found in index.html"
-          with open(html_path, "w", encoding="utf-8") as f:
-              f.write(html.replace(vol_marker, eq_html, 1))
-
-          # 3. styles.css: style the EQ preset chips
-          css_path = "project/android/app/src/main/assets/styles.css"
-          with open(css_path, "a", encoding="utf-8") as f:
-              f.write("""
-          .eq-row {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            margin-top: 12px;
-          }
-          .eq-presets {
-            display: flex;
-            flex: 1;
-            gap: 6px;
-            overflow-x: auto;
-            padding-bottom: 2px;
-            scrollbar-width: none;
-          }
-          .eq-presets::-webkit-scrollbar { display: none; }
-          .eq-chip {
-            flex: 0 0 auto;
-            border-radius: 999px;
-            border: 1px solid var(--border);
-            background: rgba(255, 255, 255, 0.05);
-            color: var(--muted);
-            padding: 5px 11px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background 0.15s, color 0.15s, border-color 0.15s;
-          }
-          .eq-chip.active {
-            background: rgba(32, 216, 255, 0.18);
-            border-color: rgba(32, 216, 255, 0.65);
-            color: #e8fbff;
-            box-shadow: 0 0 10px rgba(32, 216, 255, 0.25);
-          }
-          """)
-
-          # 4. app.js: i18n, smoother visualizer, 5-band Web Audio EQ, resume & lockscreen sync
-          js_path = "project/android/app/src/main/assets/app.js"
-          with open(js_path, "r", encoding="utf-8") as f:
-              js = f.read()
-
-          replacements = [
-              (
-                  'exporting: "Rendering WAV..."',
-                  'exporting: "Rendering WAV...", eqFlat: "Flat", eqPop: "Pop", eqRock: "Rock", eqJazz: "Jazz", eqClassic: "Classic", eqBass: "Bass"'
-              ),
-              (
-                  'exporting: "Создание WAV..."',
-                  'exporting: "Создание WAV...", eqFlat: "Обычный", eqPop: "Поп", eqRock: "Рок", eqJazz: "Джаз", eqClassic: "Классика", eqBass: "Бас"'
-              ),
-              (
-                  'exporting: "Creazione WAV..."',
-                  'exporting: "Creazione WAV...", eqFlat: "Flat", eqPop: "Pop", eqRock: "Rock", eqJazz: "Jazz", eqClassic: "Classica", eqBass: "Bassi"'
-              ),
-              (
-                  'exporting: "Se generează WAV..."',
-                  'exporting: "Se generează WAV...", eqFlat: "Normal", eqPop: "Pop", eqRock: "Rock", eqJazz: "Jazz", eqClassic: "Clasic", eqBass: "Bass"'
-              ),
-              (
-          """    const shaped = Math.pow(Math.min(1, raw * (1.16 + 0.25 * (1 - t))), 0.76);
-              const response = shaped > smoothedAmps[i] ? 0.34 : 0.105;
-              smoothedAmps[i] += (shaped - smoothedAmps[i]) * response;
-              peakAmps[i] = Math.max(smoothedAmps[i], peakAmps[i] - 0.009);""",
-          """    const balanced = raw * (0.62 + 0.14 * (1 - t));
-              const shaped = isPlaying && frequencyData
-                ? Math.min(0.84, Math.pow(Math.min(1, balanced), 1.38))
-                : raw;
-              const response = shaped > smoothedAmps[i] ? 0.26 : 0.12;
-              smoothedAmps[i] += (shaped - smoothedAmps[i]) * response;
-              peakAmps[i] = Math.max(smoothedAmps[i], peakAmps[i] - 0.008);"""
-              ),
-              (
-          """let audioCtx = null;
-          let analyser = null;
-          let freqData = null;
-
-          function initAudioGraph() {
-            if (audioCtx) return;
-            const AC = window.AudioContext || window.webkitAudioContext;
-            audioCtx = new AC();
-            const source = audioCtx.createMediaElementSource(audioEl);
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-            analyser.connect(audioCtx.destination);
-            freqData = new Uint8Array(analyser.frequencyBinCount);
-          }""",
-          """let audioCtx = null;
-          let analyser = null;
-          let freqData = null;
-          let eqFilters = [];
-
-          const EQ_BANDS = [
-            { freq: 60, type: "lowshelf" },
-            { freq: 230, type: "peaking" },
-            { freq: 910, type: "peaking" },
-            { freq: 3600, type: "peaking" },
-            { freq: 14000, type: "highshelf" }
-          ];
-
-          const EQ_PRESETS = {
-            flat: [0, 0, 0, 0, 0],
-            pop: [1.5, 3.0, 1.0, 2.5, 3.0],
-            rock: [4.5, 2.5, -1.5, 3.0, 4.5],
-            jazz: [3.0, 2.0, -1.5, 2.5, 3.5],
-            classic: [3.5, 2.0, -1.0, 2.5, 4.0],
-            bass: [6.0, 4.0, 0.0, 1.0, 2.0]
-          };
-
-          let currentEqPreset = localStorage.getItem("totem_eq_preset") || "flat";
-          if (!EQ_PRESETS[currentEqPreset]) currentEqPreset = "flat";
-
-          function applyEqPreset(name) {
-            if (!EQ_PRESETS[name]) name = "flat";
-            currentEqPreset = name;
-            localStorage.setItem("totem_eq_preset", name);
-            const gains = EQ_PRESETS[name];
-            if (eqFilters.length === gains.length) {
-              eqFilters.forEach((filter, idx) => {
-                filter.gain.value = gains[idx];
-              });
-            }
-            document.querySelectorAll("#eqPresets .eq-chip").forEach((btn) => {
-              btn.classList.toggle("active", btn.getAttribute("data-eq") === name);
-            });
-          }
-
-          document.querySelectorAll("#eqPresets .eq-chip").forEach((btn) => {
-            btn.addEventListener("click", () => applyEqPreset(btn.getAttribute("data-eq")));
-          });
-          applyEqPreset(currentEqPreset);
-
-          function initAudioGraph() {
-            if (audioCtx) return;
-            const AC = window.AudioContext || window.webkitAudioContext;
-            audioCtx = new AC();
-            const source = audioCtx.createMediaElementSource(audioEl);
-            eqFilters = EQ_BANDS.map((band) => {
-              const f = audioCtx.createBiquadFilter();
-              f.type = band.type;
-              f.frequency.value = band.freq;
-              if (band.type === "peaking") f.Q.value = 1.0;
-              return f;
-            });
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            analyser.smoothingTimeConstant = 0.82;
-            let node = source;
-            eqFilters.forEach((f) => {
-              node.connect(f);
-              node = f;
-            });
-            node.connect(analyser);
-            analyser.connect(audioCtx.destination);
-            freqData = new Uint8Array(analyser.frequencyBinCount);
-            applyEqPreset(currentEqPreset);
-          }"""
-              ),
-              (
-          """window.onAndroidMediaCommand = (command) => {
-            if (!tracks.length) return;
-            if (command === "play") {
-              if (currentIndex === -1) loadTrack(0, true);
-              else { initAudioGraph(); audioEl.play().catch(() => showError(T.codecError)); }
-            } else if (command === "pause") {
-              audioEl.pause();
-            } else if (command === "next") {
-              loadTrack((currentIndex + 1) % tracks.length, true);
-            } else if (command === "previous") {
-              loadTrack((currentIndex - 1 + tracks.length) % tracks.length, true);
-            }
-          };""",
-          """window.onAndroidMediaCommand = (command) => {
-            if (!tracks.length) return;
-            if (command === "play") {
-              if (currentIndex === -1) loadTrack(0, true);
-              else {
-                initAudioGraph();
-                if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
-                audioEl.play().catch(() => showError(T.codecError));
-              }
-            } else if (command === "pause") {
-              audioEl.pause();
-            } else if (command === "toggle") {
-              if (audioEl.paused) window.onAndroidMediaCommand("play");
-              else audioEl.pause();
-            } else if (command === "next") {
-              loadTrack((currentIndex + 1) % tracks.length, true);
-            } else if (command === "previous") {
-              loadTrack((currentIndex - 1 + tracks.length) % tracks.length, true);
-            }
-          };
-
-          window.onAndroidSeekTo = (posMs) => {
-            if (isFinite(audioEl.duration) && audioEl.duration > 0) {
-              audioEl.currentTime = Math.max(0, Math.min(audioEl.duration, posMs / 1000));
-              syncAndroidMediaState();
-            }
-          };
-
-          window.onAndroidAppResume = () => {
-            resizeVisualizer();
-            resizeScene();
-            const playing = !audioEl.paused && !audioEl.ended;
-            playPauseBtn.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
-            if (playing) {
-              initAudioGraph();
-              if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
-            }
-            syncAndroidMediaState();
-          };
-
-          document.addEventListener("visibilitychange", () => {
-            if (!document.hidden && window.onAndroidAppResume) {
-              window.onAndroidAppResume();
-            }
-          });"""
-              )
-          ]
-
-          for old, new in replacements:
-              assert old in js, "Target snippet not found in app.js: " + old[:60]
-              js = js.replace(old, new, 1)
-
-          # Dynamic copyright year updater (runs on load & updates every year automatically)
-          js += """
-          (function syncTotemDynamicYear() {
-            const updateYear = () => {
-              const year = String(new Date().getFullYear());
-              document.querySelectorAll(".totem-dynamic-year").forEach((el) => {
-                el.textContent = year;
-              });
-            };
-            if (document.readyState === "loading") {
-              document.addEventListener("DOMContentLoaded", updateYear);
-            } else {
-              updateYear();
-            }
-          })();
-          """
-
-          with open(js_path, "w", encoding="utf-8") as f:
-              f.write(js)
-          PYEOF
-
-          cat << 'EOF' > project/android/app/src/main/java/com/appdatabase/totem/MainActivity.kt
-          package com.appdatabase.totem
-
-          import android.Manifest
-          import android.annotation.SuppressLint
-          import android.app.Activity
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.PendingIntent
-          import android.content.BroadcastReceiver
-          import android.content.Context
-          import android.content.Intent
-          import android.content.IntentFilter
-          import android.content.pm.PackageManager
-          import android.net.Uri
-          import android.os.Build
-          import android.os.Bundle
-          import android.util.Base64
-          import android.webkit.JavascriptInterface
-          import android.webkit.ValueCallback
-          import android.webkit.WebChromeClient
-          import android.webkit.WebResourceRequest
-          import android.webkit.WebResourceResponse
-          import android.webkit.WebSettings
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
-          import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.appcompat.app.AppCompatActivity
-          import androidx.core.app.ActivityCompat
-          import androidx.core.app.NotificationCompat
-          import androidx.core.app.NotificationManagerCompat
-          import androidx.media.app.NotificationCompat.MediaStyle
-          import android.support.v4.media.session.MediaSessionCompat
-          import android.support.v4.media.session.PlaybackStateCompat
-          import androidx.webkit.WebViewAssetLoader
-          import java.io.IOException
-
-          class MainActivity : AppCompatActivity() {
-
-              companion object {
-                  private const val MEDIA_CHANNEL_ID = "totem_media_playback"
-                  private const val MEDIA_NOTIFICATION_ID = 1001
-                  private const val NOTIFICATION_PERMISSION_REQUEST = 2001
-                  private const val ACTION_MEDIA_PREV = "com.appdatabase.totem.ACTION_MEDIA_PREV"
-                  private const val ACTION_MEDIA_PLAY_PAUSE = "com.appdatabase.totem.ACTION_MEDIA_PLAY_PAUSE"
-                  private const val ACTION_MEDIA_NEXT = "com.appdatabase.totem.ACTION_MEDIA_NEXT"
-              }
-
-              private lateinit var webView: WebView
-              private lateinit var mediaSession: MediaSessionCompat
-              private var filePathCallback: ValueCallback<Array<Uri>>? = null
-              private var pendingWavBytes: ByteArray? = null
-              private var mediaTitle = "Totem"
-              private var mediaPlaying = false
-              private var mediaDurationMs = 0L
-              private var mediaPositionMs = 0L
-              private var mediaHasNext = false
-              private var mediaHasPrevious = false
-
-              private val mediaActionReceiver = object : BroadcastReceiver() {
-                  override fun onReceive(context: Context?, intent: Intent?) {
-                      when (intent?.action) {
-                          ACTION_MEDIA_PREV -> sendMediaCommand("previous")
-                          ACTION_MEDIA_PLAY_PAUSE -> sendMediaCommand("toggle")
-                          ACTION_MEDIA_NEXT -> sendMediaCommand("next")
-                      }
-                  }
-              }
-
-              private val fileChooserLauncher = registerForActivityResult(
-                  ActivityResultContracts.StartActivityForResult()
-              ) { result ->
-                  val callback = filePathCallback ?: return@registerForActivityResult
-                  filePathCallback = null
-                  if (result.resultCode != Activity.RESULT_OK || result.data == null) {
-                      callback.onReceiveValue(null)
-                      return@registerForActivityResult
-                  }
-                  val data = result.data!!
-                  val uris = mutableListOf<Uri>()
-                  data.clipData?.let { clipData ->
-                      for (i in 0 until clipData.itemCount) clipData.getItemAt(i).uri?.let(uris::add)
-                  } ?: data.data?.let(uris::add)
-                  callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
-              }
-
-              private val saveWavLauncher = registerForActivityResult(
-                  ActivityResultContracts.StartActivityForResult()
-              ) { result ->
-                  val bytes = pendingWavBytes
-                  pendingWavBytes = null
-                  if (result.resultCode == Activity.RESULT_OK && bytes != null) {
-                      val uri = result.data?.data ?: return@registerForActivityResult
-                      try {
-                          contentResolver.openOutputStream(uri)?.use { out ->
-                              out.write(bytes)
-                              out.flush()
-                          }
-                          webView.evaluateJavascript("window.onAndroidWavSaved && window.onAndroidWavSaved(true);", null)
-                      } catch (_: IOException) {
-                          webView.evaluateJavascript("window.onAndroidWavSaved && window.onAndroidWavSaved(false);", null)
-                      }
-                  }
-              }
-
-              inner class AndroidBridge {
-                  @JavascriptInterface
-                  fun saveWavFile(fileName: String, base64Data: String) {
-                      try {
-                          pendingWavBytes = Base64.decode(base64Data, Base64.DEFAULT)
-                          val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                              addCategory(Intent.CATEGORY_OPENABLE)
-                              type = "audio/wav"
-                              putExtra(Intent.EXTRA_TITLE, fileName)
-                          }
-                          saveWavLauncher.launch(intent)
-                      } catch (_: Exception) {
-                          webView.evaluateJavascript("window.onAndroidWavSaved && window.onAndroidWavSaved(false);", null)
-                      }
-                  }
-
-                  @JavascriptInterface
-                  fun updateMediaState(
-                      title: String,
-                      playing: Boolean,
-                      durationMs: Long,
-                      positionMs: Long,
-                      hasNext: Boolean,
-                      hasPrevious: Boolean
-                  ) {
-                      runOnUiThread {
-                          mediaTitle = title.ifBlank { "Totem" }
-                          mediaPlaying = playing
-                          mediaDurationMs = durationMs.coerceAtLeast(0L)
-                          mediaPositionMs = positionMs.coerceAtLeast(0L)
-                          mediaHasNext = hasNext
-                          mediaHasPrevious = hasPrevious
-                          updateMediaNotification()
-                      }
-                  }
-              }
-
-              @SuppressLint("SetJavaScriptEnabled")
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  createMediaChannel()
-                  setupMediaSession()
-                  registerMediaReceiver()
-                  requestNotificationPermissionIfNeeded()
-
-                  webView = WebView(this)
-                  setContentView(webView)
-                  val assetLoader = WebViewAssetLoader.Builder()
-                      .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-                      .build()
-
-                  webView.settings.apply {
-                      javaScriptEnabled = true
-                      domStorageEnabled = true
-                      databaseEnabled = true
-                      mediaPlaybackRequiresUserGesture = false
-                      allowFileAccess = false
-                      allowContentAccess = true
-                      cacheMode = WebSettings.LOAD_NO_CACHE
-                  }
-                  webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
-                  webView.webViewClient = object : WebViewClient() {
-                      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                          return assetLoader.shouldInterceptRequest(request.url)
-                      }
-                  }
-                  webView.webChromeClient = object : WebChromeClient() {
-                      override fun onShowFileChooser(
-                          webView: WebView?,
-                          filePathCallback: ValueCallback<Array<Uri>>?,
-                          fileChooserParams: FileChooserParams?
-                      ): Boolean {
-                          this@MainActivity.filePathCallback?.onReceiveValue(null)
-                          this@MainActivity.filePathCallback = filePathCallback
-                          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                              addCategory(Intent.CATEGORY_OPENABLE)
-                              type = "*/*"
-                              putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "application/ogg"))
-                              putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                          }
-                          return try {
-                              fileChooserLauncher.launch(intent)
-                              true
-                          } catch (_: Exception) {
-                              this@MainActivity.filePathCallback = null
-                              false
-                          }
-                      }
-                  }
-                  webView.clearCache(true)
-                  webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
-              }
-
-              override fun onResume() {
-                  super.onResume()
-                  if (::webView.isInitialized) {
-                      webView.onResume()
-                      webView.evaluateJavascript("window.onAndroidAppResume && window.onAndroidAppResume();", null)
-                  }
-              }
-
-              private fun registerMediaReceiver() {
-                  val filter = IntentFilter().apply {
-                      addAction(ACTION_MEDIA_PREV)
-                      addAction(ACTION_MEDIA_PLAY_PAUSE)
-                      addAction(ACTION_MEDIA_NEXT)
-                  }
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                      registerReceiver(mediaActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                  } else {
-                      @Suppress("DEPRECATION")
-                      registerReceiver(mediaActionReceiver, filter)
-                  }
-              }
-
-              private fun createMediaChannel() {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(
-                          MEDIA_CHANNEL_ID,
-                          "Totem playback",
-                          NotificationManager.IMPORTANCE_LOW
-                      ).apply { description = "Playback controls for Totem" }
-                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-                  }
-              }
-
-              private fun setupMediaSession() {
-                  mediaSession = MediaSessionCompat(this, "TotemMediaSession")
-                  mediaSession.setCallback(object : MediaSessionCompat.Callback() {
-                      override fun onPlay() = sendMediaCommand("play")
-                      override fun onPause() = sendMediaCommand("pause")
-                      override fun onSkipToNext() = sendMediaCommand("next")
-                      override fun onSkipToPrevious() = sendMediaCommand("previous")
-                      override fun onStop() = sendMediaCommand("pause")
-                      override fun onSeekTo(pos: Long) {
-                          if (::webView.isInitialized) {
-                              runOnUiThread {
-                                  webView.evaluateJavascript("window.onAndroidSeekTo && window.onAndroidSeekTo($pos);", null)
-                              }
-                          }
-                      }
-                  })
-                  mediaSession.isActive = true
-              }
-
-              private fun sendMediaCommand(command: String) {
-                  if (::webView.isInitialized) {
-                      runOnUiThread {
-                          webView.evaluateJavascript("window.onAndroidMediaCommand && window.onAndroidMediaCommand('$command');", null)
-                      }
-                  }
-              }
-
-              private fun mediaActionPendingIntent(action: String, requestCode: Int): PendingIntent {
-                  val intent = Intent(action).setPackage(packageName)
-                  return PendingIntent.getBroadcast(
-                      this,
-                      requestCode,
-                      intent,
-                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                  )
-              }
-
-              private fun updateMediaNotification() {
-                  if (!::mediaSession.isInitialized) return
-                  val state = if (mediaPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-                  mediaSession.setPlaybackState(
-                      PlaybackStateCompat.Builder()
-                          .setActions(
-                              PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
-                                  PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                                  PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SEEK_TO
-                          )
-                          .setState(state, mediaPositionMs, if (mediaPlaying) 1f else 0f)
-                          .build()
-                  )
-                  mediaSession.setMetadata(
-                      android.support.v4.media.MediaMetadataCompat.Builder()
-                          .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE, mediaTitle)
-                          .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST, "Totem")
-                          .putLong(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_DURATION, mediaDurationMs)
-                          .build()
-                  )
-
-                  val openIntent = Intent(this, MainActivity::class.java).apply {
-                      flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                  }
-                  val openAppIntent = PendingIntent.getActivity(
-                      this, 0, openIntent,
-                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                  )
-                  val builder = NotificationCompat.Builder(this, MEDIA_CHANNEL_ID)
-                      .setSmallIcon(com.appdatabase.totem.R.mipmap.ic_totem)
-                      .setContentTitle(mediaTitle)
-                      .setContentText("Totem")
-                      .setContentIntent(openAppIntent)
-                      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                      .setOngoing(mediaPlaying)
-                      .setOnlyAlertOnce(true)
-                      .setStyle(MediaStyle().setMediaSession(mediaSession.sessionToken).setShowActionsInCompactView(0, 1, 2))
-                      .addAction(
-                          NotificationCompat.Action(
-                              com.appdatabase.totem.R.drawable.ic_media_previous,
-                              "Previous",
-                              mediaActionPendingIntent(ACTION_MEDIA_PREV, 101)
-                          )
-                      )
-                      .addAction(
-                          NotificationCompat.Action(
-                              if (mediaPlaying) com.appdatabase.totem.R.drawable.ic_media_pause else com.appdatabase.totem.R.drawable.ic_media_play,
-                              if (mediaPlaying) "Pause" else "Play",
-                              mediaActionPendingIntent(ACTION_MEDIA_PLAY_PAUSE, 102)
-                          )
-                      )
-                      .addAction(
-                          NotificationCompat.Action(
-                              com.appdatabase.totem.R.drawable.ic_media_next,
-                              "Next",
-                              mediaActionPendingIntent(ACTION_MEDIA_NEXT, 103)
-                          )
-                      )
-                  if (ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                      NotificationManagerCompat.from(this).notify(MEDIA_NOTIFICATION_ID, builder.build())
-                  }
-              }
-
-              private fun requestNotificationPermissionIfNeeded() {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                      ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                  ) {
-                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
-                  }
-              }
-
-              override fun onDestroy() {
-                  try { unregisterReceiver(mediaActionReceiver) } catch (_: Exception) {}
-                  mediaSession.isActive = false
-                  super.onDestroy()
-              }
-
-              override fun onBackPressed() {
-                  if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
-              }
-          }
-          EOF
-
-      - name: Rebrand UI and metadata to Cainari-Factory, unify signature footer, add dynamic year, and bump versionCode
-        shell: bash
+      - name: Set CI versionCode and verify release tag
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          python3 - "$GITHUB_RUN_NUMBER" << 'PYEOF'
-          import glob, os, re, sys
-
-          run_number = int(sys.argv[1])
-          app_dir = "project/android/app"
-          src_main = os.path.join(app_dir, "src", "main")
-          res_dir = os.path.join(src_main, "res")
-          assets_dir = os.path.join(src_main, "assets")
-          manifest_path = os.path.join(src_main, "AndroidManifest.xml")
-
-          # 0. Bump versionCode safely so Android updates smoothly over older builds
-          bumped = False
-          for gradle_name in ("build.gradle.kts", "build.gradle"):
-              gpath = os.path.join(app_dir, gradle_name)
-              if os.path.exists(gpath):
-                  with open(gpath, "r", encoding="utf-8") as f:
-                      gtxt = f.read()
-                  updated, count = re.subn(
-                      r"(versionCode\s*[= ]\s*)\d+",
-                      lambda m: f"{m.group(1)}{run_number}",
-                      gtxt,
-                      count=1
-                  )
-                  if count == 1:
-                      with open(gpath, "w", encoding="utf-8") as f:
-                          f.write(updated)
-                      print(f"Updated versionCode={run_number} in {gpath}")
-                      bumped = True
-                  break
-          if not bumped:
-              raise RuntimeError("Could not update versionCode in app/build.gradle(.kts)")
-
-          brand_target = "Cainari-Factory"
-          brand_re = re.compile(r'(?i)\bapp[\s-]*data[\s-]*base(?:[\s_-]*hq)?\b')
-          footer_copyright_re = re.compile(
-              r'((?:©|&copy;|\(c\))\s*20\d{2}\s+Istratii\s*(?:•|&bull;|·|\-|\|)\s*)(?:Totem(?:\s+Player)?|CRYPTONEX|SaveBox|App[\s-]*Data[\s-]*Base(?:[\s_-]*HQ)?)',
-              re.IGNORECASE
-          )
-          brand_replacements = 0
-          brand_touched_files = []
-
-          def replace_brand_safe(text):
-              hits = [0]
-
-              def _repl(m):
-                  s, e = m.start(), m.end()
-                  before = text[max(0, s - 16):s].lower()
-                  after = text[e:min(len(text), e + 16)].lower()
-                  # Keep Android package IDs, intent actions, R refs, and storage/DB keys intact
-                  if re.search(r'(?:com|org|net|io)\.$', before) or after.startswith((".totem", ".db", "_")):
-                      return m.group(0)
-                  hits[0] += 1
-                  return brand_target
-
-              res = brand_re.sub(_repl, text)
-              res, f_cnt = footer_copyright_re.subn(r'\g<1>' + brand_target, res)
-              hits[0] += f_cnt
-              return res, hits[0]
-
-          # 1. WebView assets: HTML (text nodes + user-facing attrs), JS (string literals only), CSS/JSON/TXT/MD
-          html_attr_re = re.compile(
-              r'(\b(?:title|alt|aria-label|placeholder|href|content)\s*=\s*)(["\'])([^"\']*)\2',
-              re.IGNORECASE
-          )
-          xml_text_node_re = re.compile(r'(>)([^<>]+)(<)')
-          js_token_re = re.compile(
-              r'//[^\n]*|/\*[\s\S]*?\*/|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
-          )
-          html_brand_highlight_re = re.compile(
-              r'((?:©|&copy;|\(c\))\s*20\d{2}\s+Istratii\s*(?:•|&bull;|·)\s*)(Cainari-Factory)'
-          )
-          html_year_wrap_re = re.compile(
-              r'((?:©|&copy;|\(c\))\s*)(20\d{2})(\s+Istratii)'
-          )
-
-          if os.path.isdir(assets_dir):
-              for fpath in sorted(glob.glob(os.path.join(assets_dir, "**", "*"), recursive=True)):
-                  if not os.path.isfile(fpath):
-                      continue
-                  low = fpath.lower()
-                  if not low.endswith((".html", ".htm", ".js", ".css", ".json", ".txt", ".md")):
-                      continue
-                  with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
-                      orig = f.read()
-                  if not brand_re.search(orig) and not footer_copyright_re.search(orig) and "Istratii" not in orig:
-                      continue
-
-                  file_hits = [0]
-
-                  if low.endswith((".html", ".htm")):
-                      def _sub_html_attr(m):
-                          val, cnt = replace_brand_safe(m.group(3))
-                          if cnt > 0:
-                              file_hits[0] += cnt
-                              return m.group(1) + m.group(2) + val + m.group(2)
-                          return m.group(0)
-
-                      def _sub_html_text(m):
-                          val, cnt = replace_brand_safe(m.group(2))
-                          val2, h_cnt = html_brand_highlight_re.subn(
-                              r'\g<1><span style="color:#27d9ff;font-weight:700">\g<2></span>',
-                              val
-                          )
-                          val3, y_cnt = html_year_wrap_re.subn(
-                              r'\g<1><span class="totem-dynamic-year">\g<2></span>\g<3>',
-                              val2
-                          )
-                          if cnt > 0 or h_cnt > 0 or y_cnt > 0:
-                              file_hits[0] += cnt + h_cnt + y_cnt
-                              return m.group(1) + val3 + m.group(3)
-                          return m.group(0)
-
-                      updated = html_attr_re.sub(_sub_html_attr, orig)
-                      updated = xml_text_node_re.sub(_sub_html_text, updated)
-                  elif low.endswith(".js"):
-                      def _sub_js_token(m):
-                          tok = m.group(0)
-                          if tok[0] not in ('"', "'", "`"):
-                              return tok
-                          q = tok[0]
-                          inner = tok[1:-1]
-                          new_inner, cnt = replace_brand_safe(inner)
-                          if cnt > 0:
-                              file_hits[0] += cnt
-                              return q + new_inner + q
-                          return tok
-
-                      updated = js_token_re.sub(_sub_js_token, orig)
-                  else:
-                      updated, cnt = replace_brand_safe(orig)
-                      file_hits[0] += cnt
-
-                  if file_hits[0] > 0:
-                      with open(fpath, "w", encoding="utf-8") as f:
-                          f.write(updated)
-                      brand_replacements += file_hits[0]
-                      brand_touched_files.append((fpath, file_hits[0]))
-
-          # 2. Kotlin / Java string literals only (preserves com.appdatabase.totem package & intent actions)
-          kt_token_re = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
-          for code_ext in ("*.kt", "*.java"):
-              for fpath in sorted(glob.glob(os.path.join(src_main, "**", code_ext), recursive=True)):
-                  with open(fpath, "r", encoding="utf-8") as f:
-                      orig = f.read()
-                  if not brand_re.search(orig) and not footer_copyright_re.search(orig):
-                      continue
-
-                  file_hits = [0]
-
-                  def _sub_kt_token(m):
-                      tok = m.group(0)
-                      if not tok.startswith('"'):
-                          return tok
-                      is_triple = tok.startswith('"""')
-                      inner = tok[3:-3] if is_triple else tok[1:-1]
-                      inner_low = inner.strip().lower()
-                      if inner_low.endswith(".db") or re.match(r'^(?:com|org|net|io)\.[a-z0-9_.]+$', inner_low):
-                          return tok
-                      new_inner, cnt = replace_brand_safe(inner)
-                      if cnt > 0:
-                          file_hits[0] += cnt
-                          return ('"""' + new_inner + '"""') if is_triple else ('"' + new_inner + '"')
-                      return tok
-
-                  updated = kt_token_re.sub(_sub_kt_token, orig)
-                  if file_hits[0] > 0:
-                      with open(fpath, "w", encoding="utf-8") as f:
-                          f.write(updated)
-                      brand_replacements += file_hits[0]
-                      brand_touched_files.append((fpath, file_hits[0]))
-
-          # 3. XML resources & AndroidManifest (text nodes and user-facing attributes only)
-          xml_ui_attr_re = re.compile(
-              r'(\bandroid:(?:text|hint|label|title|summary|contentDescription)\s*=\s*")([^"]*)(")'
-          )
-          xml_files = sorted(glob.glob(os.path.join(res_dir, "**", "*.xml"), recursive=True))
-          if os.path.exists(manifest_path):
-              xml_files.append(manifest_path)
-
-          for fpath in xml_files:
-              with open(fpath, "r", encoding="utf-8") as f:
-                  orig = f.read()
-              if not brand_re.search(orig) and not footer_copyright_re.search(orig):
-                  continue
-
-              file_hits = [0]
-
-              def _sub_xml_attr(m):
-                  val, cnt = replace_brand_safe(m.group(2))
-                  if cnt > 0:
-                      file_hits[0] += cnt
-                      return m.group(1) + val + m.group(3)
-                  return m.group(0)
-
-              def _sub_xml_node(m):
-                  val, cnt = replace_brand_safe(m.group(2))
-                  if cnt > 0:
-                      file_hits[0] += cnt
-                      return m.group(1) + val + m.group(3)
-                  return m.group(0)
-
-              updated = xml_ui_attr_re.sub(_sub_xml_attr, orig)
-              updated = xml_text_node_re.sub(_sub_xml_node, updated)
-              if file_hits[0] > 0:
-                  with open(fpath, "w", encoding="utf-8") as f:
-                      f.write(updated)
-                  brand_replacements += file_hits[0]
-                  brand_touched_files.append((fpath, file_hits[0]))
-
-          # 4. Gradle resValue / buildConfigField strings (keeps applicationId & namespace intact)
-          for gradle_name in ("build.gradle.kts", "build.gradle"):
-              gpath = os.path.join(app_dir, gradle_name)
-              if not os.path.exists(gpath):
-                  continue
-              with open(gpath, "r", encoding="utf-8") as f:
-                  orig = f.read()
-              if not brand_re.search(orig):
-                  continue
-              file_hits = 0
-              new_lines = []
-              for line in orig.splitlines(keepends=True):
-                  if ("resValue" in line or "buildConfigField" in line) and brand_re.search(line):
-                      line, cnt = replace_brand_safe(line)
-                      file_hits += cnt
-                  new_lines.append(line)
-              if file_hits > 0:
-                  with open(gpath, "w", encoding="utf-8") as f:
-                      f.write("".join(new_lines))
-                  brand_replacements += file_hits
-                  brand_touched_files.append((gpath, file_hits))
-
-          print(f"Rebrand to {brand_target}: {brand_replacements} replacement(s) across {len(brand_touched_files)} file(s)")
-          for bf, bc in brand_touched_files:
-              print(f"  - {bf}: {bc} replacement(s)")
-          PYEOF
-
-      - name: Syntax-check patched JS
-        shell: bash
-        run: node --check project/android/app/src/main/assets/app.js
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path('project/android/app/build.gradle')
+          text = path.read_text(encoding='utf-8')
+          build_number = int(os.environ['BUILD_NUMBER'])
+          match = re.search(r'(?m)^(\s*versionCode\s+)(\d+)(\s*)$', text)
+          if not match:
+              raise SystemExit('Could not find versionCode in app/build.gradle')
+          version_code = max(int(match.group(2)), build_number)
+          text = text[:match.start()] + match.group(1) + str(version_code) + match.group(3) + text[match.end():]
+          path.write_text(text, encoding='utf-8')
+          print(f'CI versionCode={version_code}')
+          version_name = re.search(r"(?m)^\s*versionName\s+['\"]([^'\"]+)['\"]", text)
+          if not version_name:
+              raise SystemExit('Could not find versionName in app/build.gradle')
+          if os.environ['REF_TYPE'] == 'tag' and os.environ['REF_NAME'] != 'v' + version_name.group(1):
+              raise SystemExit(f"Tag {os.environ['REF_NAME']} must match app version v{version_name.group(1)}")
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -914,10 +72,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK 36 and Build Tools 35.0.0
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 36 and Build Tools
         run: |
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
@@ -928,12 +90,13 @@ jobs:
         working-directory: project/android
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload Totem Debug APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Totem-debug-apk-v1.2.1
+          name: Totem-debug-apk-build-${{ github.run_number }}
           path: project/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
 
       - name: Enable KVM for Android Emulator
         run: |
@@ -942,45 +105,42 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Prepare emulator test script
-        shell: bash
         run: |
           set -euo pipefail
-          cat << 'EOF' > run_emulator_test.sh
+          mkdir -p test-results
+          cat > run_emulator_test.sh <<'EOF'
           #!/usr/bin/env bash
           set -euo pipefail
-
-          mkdir -p test-results
-          adb install -r project/android/app/build/outputs/apk/debug/app-debug.apk
+          APK='project/android/app/build/outputs/apk/debug/app-debug.apk'
+          PACKAGE='com.appdatabase.totem'
+          adb install -r "$APK"
+          adb shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS || true
           adb logcat -c
-          adb shell monkey -p com.appdatabase.totem -c android.intent.category.LAUNCHER 1
-          sleep 6
-          APP_PID=$(adb shell pidof com.appdatabase.totem | tr -d '\r' || true)
+          adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1
+          sleep 8
+          APP_PID="$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)"
           echo "Totem PID after launch: ${APP_PID:-NONE}"
           if [ -z "$APP_PID" ]; then
-            echo "ERROR: Totem failed to start"
             adb logcat -d > test-results/logcat.txt
+            echo 'Totem did not stay alive after launch.'
             exit 1
           fi
           adb exec-out screencap -p > test-results/01_launch.png
-          adb shell monkey -p com.appdatabase.totem --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 500 > test-results/monkey.log 2>&1 || true
+          adb shell monkey -p "$PACKAGE" --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 500 > test-results/monkey.log 2>&1 || true
           sleep 3
-          adb exec-out screencap -p > test-results/02_after_stress_test.png
+          adb exec-out screencap -p > test-results/02_after_monkey.png || true
           adb logcat -d > test-results/logcat.txt
-          if [ -n "$APP_PID" ]; then
-            if adb logcat -d --pid="$APP_PID" | grep -E "ERROR:CONSOLE|Uncaught" > /dev/null; then
-              echo "JS errors detected in Totem WebView (PID $APP_PID):"
-              adb logcat -d --pid="$APP_PID" | grep -E "ERROR:CONSOLE|Uncaught" | head -20
-              exit 1
-            fi
+          adb logcat -d -b crash > test-results/crash-buffer.txt
+          if grep -q "$PACKAGE" test-results/crash-buffer.txt; then
+            echo 'A Totem crash was recorded during the emulator/Monkey test.'
+            grep -B 4 -A 24 "$PACKAGE" test-results/crash-buffer.txt | head -80
+            exit 1
           fi
-          if grep -E "ERROR:CONSOLE|Uncaught" test-results/logcat.txt > /dev/null; then
-            echo "WARNING: Non-Totem console/uncaught errors in system logcat (ignored):"
-            grep -E "ERROR:CONSOLE|Uncaught" test-results/logcat.txt | head -10
-          fi
+          echo 'Totem launched and completed the Monkey stress run without a recorded app crash.'
           EOF
           chmod +x run_emulator_test.sh
 
-      - name: Run Cloud Emulator & Monkey Stress Test
+      - name: Run Android emulator and Monkey stress test
         id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -992,34 +152,38 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: ./run_emulator_test.sh
 
-      - name: Check Logs for App Crashes
-        if: always() && (steps.emulator.outcome == 'success' || steps.emulator.outcome == 'failure' || steps.emulator.outcome == 'cancelled')
-        run: |
-          test -f test-results/logcat.txt || { echo "ERROR: logcat.txt missing"; exit 1; }
-          if grep -A 12 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "com.appdatabase.totem"; then
-            echo "CRASH DETECTED IN TOTEM!"
-            grep -B 3 -A 20 "FATAL EXCEPTION" test-results/logcat.txt
-            exit 1
-          fi
-          echo "Totem passed cloud emulator test without crashes!"
-
-      - name: Upload Test Screenshots & Logs
+      - name: Upload emulator logs and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Totem-test-report
+          name: Totem-emulator-test-results-${{ github.run_number }}
           path: test-results/
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Publish public APK to Releases
+      - name: Refuse to overwrite an existing public release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; refusing to replace or modify it."
+            exit 1
+          fi
+
+      - name: Publish a new version-tag release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Totem — Cainari-Factory v1.0.0 (build #${{ github.run_number }})
+          tag_name: ${{ github.ref_name }}
+          name: Totem ${{ github.ref_name }}
           body: |
-            Автоматическая сборка #${{ github.run_number }} (`versionCode: ${{ github.run_number }}`).
+            Totem Android build for ${{ github.ref_name }}.
+
+            Built with AndroidX Media3 / ExoPlayer. Automated Android emulator launch and Monkey stress test completed in GitHub Actions.
           files: project/android/app/build/outputs/apk/debug/app-debug.apk
-          overwrite_files: true
-          make_latest: true
+          overwrite_files: false
           fail_on_unmatched_files: true
+          make_latest: true

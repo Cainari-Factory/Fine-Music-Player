@@ -1,55 +1,32 @@
-# 🎵 Totem — Offline MP3 Player with Equalizer for Android
+# Totem — Android Music Player and Internet Radio
 
-**Totem** is a stylish offline Android audio player by **Cainari-Factory**, crafted for enjoying local music, fine-tuning sound, and creating custom ringtones without an internet connection.
+Totem is an Android audio player for a local music library and user-added internet radio streams. Playback uses AndroidX Media3 / ExoPlayer with a native Android media session, so music can continue while the app is in the background and can be controlled from the notification, lock screen, and compatible Bluetooth or Android Auto media controls.
 
-No streaming subscriptions, no intrusive ads, no trackers, and no file uploads. Just your local music library, crisp sound, and complete playback control.
+The Media3 libraries are published under the Apache License 2.0. The formats available in practice depend on the Android version, device decoders, and the stream server.
 
-> **Listen. Tune. Create.**
+## Download
 
----
+Find published APKs on the [GitHub Releases page](https://github.com/Cainari-Factory/totem-offline-mp3-player./releases). Commits to `main` build and test an APK artifact in GitHub Actions; a public Release is created only for a new matching version tag, never for ordinary pushes.
 
-### 📥 Download for Android (APK)
+## Features
 
-👉 **[DOWNLOAD Totem (APK)](https://github.com/Cainari-Factory/totem-offline-mp3-player./releases)**
+- **Local music library:** import multiple files using Android's system file picker. Media3/Android decoders support common formats such as MP3, FLAC, WAV, AAC, M4A, and OGG, subject to device codec support.
+- **Internet radio:** add a station name and an HTTP or HTTPS stream URL. The address is saved in the app's local library and is used for playback only when selected. HTTPS is recommended; HTTP streams are unencrypted.
+- **Background playback:** AndroidX Media3 `ExoPlayer`, `MediaSessionService`, system media notification, and lock-screen controls.
+- **Bluetooth media controls:** standard Android media-session actions, including play/pause and track navigation, are available to compatible headsets and car systems.
+- **Native equalizer:** six built-in presets are applied through Android's audio-effect API when the device supports an Equalizer effect.
+- **Playlists and controls:** play/pause, previous/next, seeking, volume, and the existing local library are retained.
+- **WAV ringtone export:** trim a local audio file to a clip of up to 30 seconds and save it through Android's document picker.
+- **Interface languages:** English, Russian, Italian, and Romanian.
 
-✅ **Tested & Verified:** All APK files have been tested in **Google Firebase Test Lab** and verified with automated Android emulator stability checks.
+## Build and automated checks
 
----
+The Android source is maintained in `TotemOfflineMP3Player-v8-equalizer-fitted.zip`. GitHub Actions extracts that project, checks the JavaScript and manifest, builds the APK with JDK 17/Gradle, then launches it in an Android emulator and runs a Monkey stress test. The workflow does not claim Firebase Test Lab coverage or real-device testing.
 
-### ✨ Key Features
+To publish a release, create a new version tag matching the `versionName` in `android/app/build.gradle` (for example, `v1.3.0`). Existing GitHub Releases are protected from replacement; a tag that already has a release will fail instead of overwriting it.
 
-* **Offline Local Track Playback:** easily load audio files straight from device storage with multi-file selection (MP3, OGG, and other supported formats).
+## Privacy notes
 
-* **5-Band Equalizer with Presets:** built-in Web Audio API sound processing with 6 ready-to-use presets — **Flat**, **Pop**, **Rock**, **Jazz**, **Classic**, and **Bass**. Your chosen preset is automatically saved between sessions.
+Local audio files remain on the device; Totem does not upload them as part of playback. Internet radio necessarily connects to the URL the user enters. Prefer HTTPS because an HTTP stream is not encrypted in transit.
 
-* **Smooth Audio Visualizer:** real-time frequency visualization with fluid, balanced animation and signature visual themes.
-
-* **Ringtone Maker & WAV Export:** built-in tool to create and save custom audio clips in **WAV** format directly to device storage using the Android system dialog.
-
-* **Lockscreen & Notification Controls:** full Android `MediaSession` integration — switch tracks (Previous / Next), Play / Pause, and seek right from the lockscreen, while returning to the app preserves your active session without reloading.
-
-* **Multilingual Interface:** supports **EN**, **RU**, **IT**, and **RO** across controls and equalizer presets.
-
-* **Signature Cainari-Factory Quality:** sleek dark neon UI paired with verified builds tested in **Google Firebase Test Lab** and Android emulator suites.
-
----
-
-### 📲 How to Install Totem on Android
-
-1. Tap the **“DOWNLOAD Totem (APK)”** link above (opens the **Releases** page).
-2. In the latest release, open **Assets** and download `app-debug.apk`.
-3. Open the downloaded file on your Android device.
-4. If Android asks for permission to install apps from unknown sources, allow it in system settings.
-5. Tap **“Install”** and wait for the installation to finish.
-
-Once installed, Totem is ready to use!
-
----
-
-### 🎧 Totem — Your Music Without Limits
-
-An offline music player, 5-band equalizer, live visualizer, lockscreen controls, and WAV ringtone export — all in one app.
-
-**No internet. No ads. No subscriptions. Tested in Google Firebase Test Lab.**
-
-© 2026 Constantin Istratii • **Cainari-Factory**. All rights reserved.
+© 2026 Constantin Istratii · Cainari-Factory.
