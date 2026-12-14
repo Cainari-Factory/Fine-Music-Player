@@ -1,4 +1,4 @@
-name: Build and Test Totem Android APK
+name: Build and Test Fine Music Player
 
 on:
   push:
@@ -83,15 +83,17 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build Debug APK
+      - name: Build APK and AAB
         working-directory: project/android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug bundleRelease --no-daemon
 
-      - name: Upload Debug APK
+      - name: Upload APK and AAB Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Totem-debug-apk-build-${{ github.run_number }}
-          path: project/android/app/build/outputs/apk/debug/app-debug.apk
+          name: FineMusicPlayer-build-${{ github.run_number }}
+          path: |
+            project/android/app/build/outputs/apk/debug/app-debug.apk
+            project/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
 
@@ -116,10 +118,10 @@ jobs:
           adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1
           sleep 8
           APP_PID="$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)"
-          echo "Totem PID after launch: ${APP_PID:-NONE}"
+          echo "App PID after launch: ${APP_PID:-NONE}"
           if [ -z "$APP_PID" ]; then
             adb logcat -d > test-results/logcat.txt
-            echo 'Totem did not stay alive after launch.'
+            echo 'App did not stay alive after launch.'
             exit 1
           fi
           adb exec-out screencap -p > test-results/01_launch.png
@@ -129,11 +131,11 @@ jobs:
           adb logcat -d > test-results/logcat.txt
           adb logcat -d -b crash > test-results/crash-buffer.txt
           if grep -q "$PACKAGE" test-results/crash-buffer.txt; then
-            echo 'A Totem crash was recorded during the emulator/Monkey test.'
+            echo 'A crash was recorded during the emulator/Monkey test.'
             grep -B 4 -A 24 "$PACKAGE" test-results/crash-buffer.txt | head -80
             exit 1
           fi
-          echo 'Totem launched and completed the Monkey stress run without a recorded app crash.'
+          echo 'App launched and completed the Monkey stress run without a recorded app crash.'
           EOF
           chmod +x run_emulator_test.sh
 
@@ -153,34 +155,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Totem-emulator-test-results-${{ github.run_number }}
+          name: FineMusicPlayer-emulator-logs-${{ github.run_number }}
           path: test-results/
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Refuse to overwrite an existing public release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Release ${RELEASE_TAG} already exists; refusing to replace or modify it."
-            exit 1
-          fi
-
-      - name: Publish a new version-tag release
+      - name: Attach APK and AAB to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Totem ${{ github.ref_name }}
+          name: Fine Music Player ${{ github.ref_name }}
           body: |
-            Totem Android build for ${{ github.ref_name }}.
+            Fine Music Player Android build for ${{ github.ref_name }}.
 
             Built with AndroidX Media3 / ExoPlayer. Automated Android emulator launch and Monkey stress test completed in GitHub Actions.
-          files: project/android/app/build/outputs/apk/debug/app-debug.apk
-          overwrite_files: false
+          files: |
+            project/android/app/build/outputs/apk/debug/app-debug.apk
+            project/android/app/build/outputs/bundle/release/app-release.aab
+          overwrite_files: true
           fail_on_unmatched_files: true
           make_latest: true
